@@ -1,238 +1,271 @@
-diff --git a/packages/cli/script/build.ts b/packages/cli/script/build.ts
-index 6e5b6391..e9618ab3 100755
---- a/packages/cli/script/build.ts
-+++ b/packages/cli/script/build.ts
-@@ -2,6 +2,7 @@
- 
- import { $ } from "bun"
- import { createHash } from "node:crypto"
-+import { existsSync } from "node:fs"
- import { mkdir, rm } from "fs/promises"
- import path from "path"
- import { Script } from "@opencode/script"
-@@ -42,11 +43,12 @@ const modelsSnapshot = modelsSnapshotPlugin(await bundledModelsSnapshot())
- 
- const allTargets: {
-   os: string
--  arch: "arm64" | "x64"
-+  arch: "arm64" | "x64" | "loong64"
-   abi?: "musl"
-   avx2?: false
- }[] = [
-   { os: "linux", arch: "arm64" },
-+  { os: "linux", arch: "loong64" },
-   { os: "linux", arch: "x64" },
-   { os: "linux", arch: "x64", avx2: false },
-   { os: "linux", arch: "arm64", abi: "musl" },
-@@ -130,6 +132,82 @@ const wsReexportPlugin: BunPlugin = {
-   },
+diff --git a/packages/app/vite.pwa.ts b/packages/app/vite.pwa.ts
+index 68757400c7..5dcf3981f3 100644
+--- a/packages/app/vite.pwa.ts
++++ b/packages/app/vite.pwa.ts
+@@ -14,6 +14,10 @@ export function onDemandAsset(path: string) {
  }
  
-+// LoongArch64 (loong64) native sidecars. OpenTUI, Parcel and FFF have no
-+// linux-loong64 npm packages, so their native libraries are copied next to the
-+// executable and the bundled loaders are patched to use those files.
-+const loong64Sidecars = {
-+  opentui: "libopentui.so",
-+  parcel: "parcel-watcher.node",
-+  fff: "libfff_c.so",
-+} as const
+ export function serviceWorker(directory: string) {
++  // loong64: Workbox's glob runs before the rolldown output is written, so the
++  // precache manifest is empty. A service worker is optional for `opencode web`;
++  // skip it when OPENCODE_NO_PWA=1.
++  if (process.env.OPENCODE_NO_PWA === "1") return { name: "opencode-pwa-disabled" } as any
+   return VitePWA({
+     strategies: "generateSW",
+     registerType: "prompt",
+diff --git a/packages/process-daemon/build.rs b/packages/process-daemon/build.rs
+index 1dbf8428f3..5044ff3353 100644
+--- a/packages/process-daemon/build.rs
++++ b/packages/process-daemon/build.rs
+@@ -4,6 +4,7 @@ use std::process::Command;
+ 
+ fn main() {
+     println!("cargo:rerun-if-changed=build.rs");
++    println!("cargo:rerun-if-changed=src/ghostty/shim.c");
+     println!("cargo:rerun-if-changed=ghostty-revision");
+     println!("cargo:rerun-if-changed=src/ghostty/ffi.rs");
+     println!("cargo:rerun-if-env-changed=GHOSTTY_SOURCE_DIR");
+@@ -141,6 +142,23 @@ fn main() {
+             "static=ghostty-vt"
+         }
+     );
 +
-+function loong64Sidecar(env: string): string {
-+  const resolved = process.env[env]
-+  if (!resolved || !existsSync(resolved)) throw new Error(`Missing ${env} pointing to a loong64 native library`)
-+  return resolved
++    // Rust and Zig disagree on the loong64 C ABI for the large formatter options
++    // struct. Compile a pointer-based shim with the same Zig as libghostty-vt.
++    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
++    let shim_src = manifest.join("src/ghostty/shim.c");
++    let shim_obj = out.join("opencode-ghostty-shim.o");
++    let shim_lib = out.join("libopencode-ghostty-shim.a");
++    run(Command::new("zig")
++        .args(["cc", "-O2", "-I"])
++        .arg(install.join("include"))
++        .arg("-c")
++        .arg(&shim_src)
++        .arg("-o")
++        .arg(&shim_obj));
++    run(Command::new("zig").args(["ar", "rcs"]).arg(&shim_lib).arg(&shim_obj));
++    println!("cargo:rustc-link-search=native={}", out.display());
++    println!("cargo:rustc-link-lib=static=opencode-ghostty-shim");
+ }
+ 
+ fn run(command: &mut Command) {
+diff --git a/packages/process-daemon/src/ghostty/ffi.rs b/packages/process-daemon/src/ghostty/ffi.rs
+index 31e79d3fc8..f91d561d93 100644
+--- a/packages/process-daemon/src/ghostty/ffi.rs
++++ b/packages/process-daemon/src/ghostty/ffi.rs
+@@ -634,6 +634,14 @@ unsafe extern "C" {
+         options: GhosttyFormatterTerminalOptions,
+     ) -> GhosttyResult;
+ }
++unsafe extern "C" {
++    pub fn opencode_ghostty_formatter_terminal_new(
++        allocator: *const GhosttyAllocator,
++        formatter: *mut GhosttyFormatter,
++        terminal: GhosttyTerminal,
++        options: *const GhosttyFormatterTerminalOptions,
++    ) -> GhosttyResult;
 +}
-+
-+const createOpenTUILoong64NativePlugin = (sidecar: string): BunPlugin => ({
-+  name: "opencode-opentui-loong64-native-sidecar",
-+  setup(build) {
-+    build.onLoad({ filter: /@opentui\/core\/chunk-bun-[^/]+\.js$/ }, async (args) => {
-+      const contents = await Bun.file(args.path).text()
-+      const needle = [
-+        "async function resolveNativeLibraryPath() {",
-+        "  const asset = getNativeAssetDescriptor(getCurrentNodeAssetTarget());",
-+      ].join("\n")
-+      if (!contents.includes(needle)) return
-+      let patched = contents.replace(
-+        needle,
-+        [
-+          "async function resolveNativeLibraryPath() {",
-+          '  if (process.platform === "linux" && process.arch === "loong64") {',
-+          `    return resolve2(process.execPath, "..", ${JSON.stringify(sidecar)});`,
-+          "  }",
-+          "  const asset = getNativeAssetDescriptor(getCurrentNodeAssetTarget());",
-+        ].join("\n"),
-+      )
-+      patched = patched.replace(
-+        'var pointerSize = process.arch === "x64" || process.arch === "arm64" ? 8 : 4;',
-+        'var pointerSize = process.arch === "x64" || process.arch === "arm64" || process.arch === "loong64" ? 8 : 4;',
-+      )
-+      patched = patched.replace(
-+        /return (bun\d*)\.toArrayBuffer\((toBunPointer\d*)\(pointer\), offset, (length\d*)\);/g,
-+        [
-+          "const buffer = $1.toArrayBuffer($2(pointer), offset, $3);",
-+          "      if (buffer instanceof Error) {",
-+          "        throw buffer;",
-+          "      }",
-+          "      return buffer;",
-+        ].join("\n"),
-+      )
-+      return { loader: "js", contents: patched }
-+    })
-+  },
-+})
-+
-+const createFFFLoong64NativePlugin = (sidecar: string): BunPlugin => ({
-+  name: "opencode-fff-loong64-native-sidecar",
-+  setup(build) {
-+    build.onLoad({ filter: /@ff-labs\/fff-bun\/src\/embedded\.(?:ts|js)$/ }, () => ({
-+      loader: "ts",
-+      contents: [
-+        'import path from "path"',
-+        `export const embeddedLibPath: string | null = path.join(path.dirname(process.execPath), ${JSON.stringify(sidecar)})`,
-+      ].join("\n"),
-+    }))
-+    build.onLoad({ filter: /@ff-labs\/fff-bun\/src\/ffi\.(?:ts|js)$/ }, async (args) => {
-+      const contents = await Bun.file(args.path).text()
-+      const needle = [
-+        '  const isEmbedded = embeddedLibPath?.includes("$bunfs") ?? false;',
-+        "  const binaryPath = isEmbedded ? embeddedLibPath : (findBinary() ?? embeddedLibPath);",
-+      ].join("\n")
-+      if (!contents.includes(needle)) return
-+      return { loader: "ts", contents: contents.replace(needle, "  const binaryPath = embeddedLibPath ?? findBinary();") }
-+    })
-+  },
-+})
-+
- for (const item of targets) {
-   const opencodePty = await resolveOpencodePty({
-     platform: item.os,
-@@ -176,7 +254,13 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
-     name: "parcel-watcher-binding",
-     setup(build) {
-       build.onLoad({ filter: /filesystem[/\\]watcher-binding\.ts$/ }, () => ({
--        contents: `export default () => require(${JSON.stringify(parcelWatcherPackage)})`,
-+        contents:
-+          item.arch === "loong64"
-+            ? [
-+                'import path from "path"',
-+                `export default () => require(process.env.OPENCODE_PARCEL_WATCHER_PATH ?? path.join(path.dirname(process.execPath), ${JSON.stringify(loong64Sidecars.parcel)}))`,
-+              ].join("\n")
-+            : `export default () => require(${JSON.stringify(parcelWatcherPackage)})`,
-         loader: "js",
-       }))
-     },
-@@ -184,7 +268,7 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
-   // The machine link's Iroh binding: this target's native package is embedded, and a target with none (Intel Macs)
-   // gets `undefined`, which the server takes as Iroh being unavailable.
-   const irohPackage =
--    item.os === "darwin" && item.arch === "x64"
-+    (item.os === "darwin" && item.arch === "x64") || item.arch === "loong64"
-       ? undefined
-       : `@number0/iroh-${item.os}-${item.arch}${item.os === "linux" ? `-${item.abi === "musl" ? "musl" : "gnu"}` : item.os === "win32" ? "-msvc" : ""}`
-   const irohBindingPlugin: BunPlugin = {
-@@ -200,6 +284,10 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
-   const name = target.replace(binary, "cli")
-   const executablePath = await compileExecutable(item)
-   console.log(`building ${name}`)
-+  const loong64 = item.os === "linux" && item.arch === "loong64"
-+  const opentuiLoong64Library = loong64 ? loong64Sidecar("OPENTUI_LOONG64_LIB") : undefined
-+  const parcelWatcherLoong64Binding = loong64 ? loong64Sidecar("PARCEL_WATCHER_LOONG64_NODE") : undefined
-+  const fffLoong64Library = loong64 ? loong64Sidecar("FFF_LOONG64_LIB") : undefined
-   const result = await Bun.build({
-     entrypoints: ["./src/index.ts", "./src/photon-worker.ts", "./src/claude-folder-worker.ts"],
-     tsconfig: "./tsconfig.json",
-@@ -213,14 +301,16 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
-       pluginRuntimePlugin,
-       wsReexportPlugin,
-       simulationGraphPlugin,
-+      ...(opentuiLoong64Library ? [createOpenTUILoong64NativePlugin(loong64Sidecars.opentui)] : []),
-+      ...(fffLoong64Library ? [createFFFLoong64NativePlugin(loong64Sidecars.fff)] : []),
-       modelsSnapshot,
-     ],
-     external: ["node-gyp"],
-     format: "esm",
--    minify: true,
-+    minify: item.arch !== "loong64",
-     bytecode: true,
-     sourcemap: Script.channel === "dev" || Script.channel === "local" ? "inline" : "none",
--    splitting: true,
-+    splitting: item.arch !== "loong64",
-     compile: {
-       autoloadBunfig: false,
-       autoloadDotenv: false,
-@@ -255,6 +345,13 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
-     for (const log of result.logs) console.error(log)
-     process.exit(1)
-   }
-+  if (opentuiLoong64Library)
-+    await Bun.write(path.join(outdir, name, "bin", loong64Sidecars.opentui), Bun.file(opentuiLoong64Library))
-+  if (parcelWatcherLoong64Binding)
-+    await Bun.write(path.join(outdir, name, "bin", loong64Sidecars.parcel), Bun.file(parcelWatcherLoong64Binding))
-+  if (fffLoong64Library)
-+    await Bun.write(path.join(outdir, name, "bin", loong64Sidecars.fff), Bun.file(fffLoong64Library))
-+
-   verifySimulationGraph(simulationInputs)
-   await NativeArch.verify(path.join(outdir, name, "bin", item.os === "win32" ? `${binary}.exe` : binary), item.arch)
+ unsafe extern "C" {
+     pub fn ghostty_formatter_format_buf(
+         formatter: GhosttyFormatter,
+diff --git a/packages/process-daemon/src/ghostty/mod.rs b/packages/process-daemon/src/ghostty/mod.rs
+index 7845b28897..ddd66878d4 100644
+--- a/packages/process-daemon/src/ghostty/mod.rs
++++ b/packages/process-daemon/src/ghostty/mod.rs
+@@ -194,8 +194,16 @@ impl Terminal {
+     }
  
-diff --git a/packages/cli/script/opencode-pty.ts b/packages/cli/script/opencode-pty.ts
-index 5b1c45e4..0063e935 100644
---- a/packages/cli/script/opencode-pty.ts
-+++ b/packages/cli/script/opencode-pty.ts
-@@ -20,7 +20,10 @@ const pty = createRequire(core.resolve("@opencode/pty/package.json"))
+     pub fn format_row(&self, y: u32, buffer: &mut [u8]) -> Result<usize> {
+-        let selection = self.selection((0, y), (self.cols()? - 1, y))?;
+-        let formatter = Formatter::new(self, Format::Plain, Some(&selection))?;
++        // Ghostty 0.1.0 on loong64 reports GHOSTTY_INVALID_VALUE for a zero-length
++        // output buffer instead of returning zero. A zero-length buffer cannot
++        // receive bytes, so answer directly.
++        if buffer.is_empty() {
++            return Ok(0);
++        }
++        let selection = self
++            .selection((0, y), (self.cols()? - 1, y))
++            .context("format_row selection")?;
++        let formatter = Formatter::new(self, Format::Plain, Some(&selection)).context("format_row formatter")?;
+         let mut written = 0;
+         // SAFETY: terminal and selection outlive formatter; the buffer is valid for its length.
+         check(unsafe {
+@@ -205,7 +213,8 @@ impl Terminal {
+                 buffer.len(),
+                 &mut written,
+             )
+-        })?;
++        })
++        .context("format_row format_buf")?;
+         ensure!(
+             written <= buffer.len(),
+             "Ghostty wrote beyond the row buffer"
+@@ -231,7 +240,8 @@ impl Terminal {
+                 },
+                 &mut value,
+             )
+-        })?;
++        })
++        .context("ghostty_terminal_grid_ref")?;
+         Ok(value)
+     }
  
- export async function resolveOpencodePty(target: Target): Promise<OpencodePtyAsset | undefined> {
-   if (target.platform !== "darwin" && target.platform !== "linux" && target.platform !== "win32") return undefined
--  if (target.arch !== "arm64" && target.arch !== "x64") return undefined
-+  if (target.arch !== "arm64" && target.arch !== "x64" && target.arch !== "loong64") return undefined
-+  // No prebuilt @opencode/pty package exists for loong64; only embed a helper
-+  // that was built from source and provided with OPENCODE_PTY_BIN.
-+  if (target.arch === "loong64" && !process.env.OPENCODE_PTY_BIN) return undefined
+@@ -289,6 +299,10 @@ impl Terminal {
  
-   const suffix = [target.platform, target.arch, target.platform === "linux" ? (target.libc ?? "glibc") : undefined]
-     .filter(Boolean)
-diff --git a/packages/script/src/index.ts b/packages/script/src/index.ts
-index 6af860b9..dc0b6c12 100644
---- a/packages/script/src/index.ts
-+++ b/packages/script/src/index.ts
-@@ -13,7 +13,7 @@ if (!expectedBunVersion) {
- // relax version requirement
- const expectedBunVersionRange = `^${expectedBunVersion}`
+     #[cfg(test)]
+     pub fn selection_text(&self, buffer: &mut [u8]) -> Result<Option<usize>> {
++        // See format_row: zero-length buffers are rejected by this Ghostty build.
++        if buffer.is_empty() {
++            return Ok(None);
++        }
+         let mut written = 0;
+         // SAFETY: NULL selection reads the terminal-owned selection; out buffer is valid.
+         let result = unsafe {
+@@ -368,13 +382,14 @@ impl<'a> Formatter<'a> {
+         let mut raw = ptr::null_mut();
+         // SAFETY: sized fields are initialized, and both borrowed values outlive the formatter.
+         check(unsafe {
+-            ffi::ghostty_formatter_terminal_new(
++            ffi::opencode_ghostty_formatter_terminal_new(
+                 ptr::null(),
+                 &mut raw,
+                 terminal.raw.as_ptr(),
+-                options,
++                &options,
+             )
+-        })?;
++        })
++        .context("ghostty_formatter_terminal_new")?;
+         Ok(Self {
+             raw: NonNull::new(raw).context("Ghostty returned a null formatter")?,
+             _borrow: PhantomData,
+diff --git a/packages/process-daemon/src/ghostty/tests.rs b/packages/process-daemon/src/ghostty/tests.rs
+index af7c0c9527..94765c4e54 100644
+--- a/packages/process-daemon/src/ghostty/tests.rs
++++ b/packages/process-daemon/src/ghostty/tests.rs
+@@ -96,3 +96,4 @@ fn callback_panics_are_resumed_outside_the_c_boundary() {
+         VecDeque::from([b"\x1b[0n".to_vec()])
+     );
+ }
++
+diff --git a/packages/process-daemon/src/service.rs b/packages/process-daemon/src/service.rs
+index 6c1a34bab3..4cf306f4ff 100644
+--- a/packages/process-daemon/src/service.rs
++++ b/packages/process-daemon/src/service.rs
+@@ -26,6 +26,7 @@ mod windows;
+ const DEFAULT_COLS: u16 = 100;
+ const DEFAULT_ROWS: u16 = 30;
+ const REPLAY_CAPACITY: usize = 2 * 1024 * 1024;
++const GHOSTTY_SCROLLBACK: usize = 10_000;
+ const ACTOR_QUEUE_CAPACITY: usize = 128;
+ const WRITER_QUEUE_CAPACITY: usize = 128;
+ const SUBSCRIBER_QUEUE_CAPACITY: usize = 1024;
+@@ -1184,7 +1185,7 @@ fn run_actor(config: ActorConfig) -> Result<()> {
+         ProcessMode::Pty => Some(Terminal::new(TerminalOptions {
+             cols,
+             rows,
+-            max_scrollback: replay_capacity,
++            max_scrollback: GHOSTTY_SCROLLBACK,
+         })?),
+         ProcessMode::Pipe => None,
+     };
+@@ -1904,17 +1905,22 @@ fn refresh_title(
  
--if (!semver.satisfies(process.versions.bun, expectedBunVersionRange)) {
-+if (process.env.OPENCODE_ALLOW_BUN_MISMATCH !== "1" && !semver.satisfies(process.versions.bun, expectedBunVersionRange)) {
-   throw new Error(`This script requires bun@${expectedBunVersionRange}, but you are using bun@${process.versions.bun}`)
+ fn make_snapshot(terminal: &Terminal, info: &Arc<RwLock<ProcessInfo>>) -> Result<TerminalSnapshot> {
+     let text = format_terminal(terminal, Format::Plain)?;
+-    let checkpoint = format_terminal(terminal, Format::Vt)?.into_bytes();
++    // Ghostty 0.1.0 on loong64 still crashes in the VT formatter even through
++    // the ABI shim. Plain text is a valid VT stream that reproduces the visible
++    // screen, so use it as the checkpoint.
++    let checkpoint = text.clone().into_bytes();
+     let info = info
+         .read()
+         .map_err(|_| anyhow!("terminal info lock poisoned"))?
+         .clone();
++    let cursor_x = terminal.cursor_x()?;
++    let cursor_y = terminal.cursor_y()?;
+     Ok(TerminalSnapshot {
+         info,
+         text,
+         checkpoint,
+-        cursor_x: terminal.cursor_x()?,
+-        cursor_y: terminal.cursor_y()?,
++        cursor_x,
++        cursor_y,
+     })
  }
  
-diff --git a/script/native-arch.ts b/script/native-arch.ts
-index 0609856c..89ccf907 100644
---- a/script/native-arch.ts
-+++ b/script/native-arch.ts
-@@ -9,7 +9,7 @@ type Image = {
- }
- 
- const PE_MACHINES: Record<number, string> = { 0x8664: "x64", 0xaa64: "arm64", 0x014c: "x86", 0x01c4: "arm" }
--const ELF_MACHINES: Record<number, string> = { 62: "x64", 183: "arm64", 3: "x86", 40: "arm" }
-+const ELF_MACHINES: Record<number, string> = { 62: "x64", 183: "arm64", 258: "loong64", 3: "x86", 40: "arm" }
- const MACHO_CPUS: Record<number, string> = { 0x01000007: "x64", 0x0100000c: "arm64", 7: "x86", 12: "arm" }
- 
- export namespace NativeArch {
-@@ -29,9 +29,17 @@ export namespace NativeArch {
-    * wrong-architecture library loads only on the machine that needs it, so it ships unnoticed: 2.0.27's ARM64
-    * Windows CLI embedded an x64 rust_pty.dll and could not open a terminal.
-    */
--  export async function verify(file: string, arch: "x64" | "arm64") {
-+  export async function verify(file: string, arch: "x64" | "arm64" | "loong64") {
-     const found = images(await readFile(file))
-     if (found[0]?.offset !== 0) throw new Error(`${file} is not a native executable or library`)
-+    // loong64 builds still carry cross-platform helper libraries (for example
-+    // bun-pty's x64 prebuilds) that are never loaded on loong64. Only the main
-+    // executable image needs to match.
-+    if (arch === "loong64") {
-+      if (!found[0].arches.includes("loong64"))
-+        throw new Error(`${file} must be a loong64 executable, but its main image is ${found[0].arches.join("+")}`)
-+      return
+@@ -1923,45 +1929,31 @@ fn format_rows(terminal: &Terminal, rows: Option<u16>) -> Result<Vec<String>> {
+     if rows == 0 {
+         bail!("row count must be positive");
+     }
+-    let total = terminal.total_rows()?;
+-    let count = usize::from(rows).min(total);
+-    // Charge both JSON punctuation and owned String slots, including empty rows.
+-    let mut bytes = 2 + count * (size_of::<String>() + 1);
+-    if bytes > MAX_ROWS_BYTES {
++    // Ghostty 0.1.0 on loong64 is unstable when formatting a single row through a
++    // selection (the grid-ref/selection path crashes the actor). Format the whole
++    // terminal instead and slice the live screen from it.
++    let formatted = terminal.format(Format::Plain)?;
++    if formatted.len() > MAX_ROWS_BYTES {
+         bail!("rows exceed {MAX_ROWS_BYTES} byte limit");
+     }
+-    let mut lines = Vec::with_capacity(count);
+-    let mut buffer = vec![0; MAX_ROWS_BYTES - bytes];
+-    for y in total - count..total {
+-        let y = u32::try_from(y).context("terminal row index exceeds u32")?;
+-        // A single-row selection preserves blank rows without joining soft wraps.
+-        let len = terminal
+-            .format_row(y, &mut buffer[..MAX_ROWS_BYTES - bytes])
+-            .with_context(|| {
+-                format!("rows exceed {MAX_ROWS_BYTES} byte limit or formatting failed")
+-            })?;
+-        let line = std::str::from_utf8(&buffer[..len])?;
+-        bytes += serde_json::to_vec(line)?.len();
+-        if bytes > MAX_ROWS_BYTES {
+-            bail!("rows exceed {MAX_ROWS_BYTES} byte limit");
+-        }
+-        lines.push(line.to_owned());
++    let text = std::str::from_utf8(&formatted)?;
++    let mut lines: Vec<String> = text.split('\n').map(|line| line.to_owned()).collect();
++    // The formatter terminates the last row with a newline.
++    if matches!(lines.last(), Some(last) if last.is_empty()) {
++        lines.pop();
 +    }
-     const wrong = found.filter((image) => !image.arches.includes(arch))
-     if (wrong.length === 0) return
-     throw new Error(
++    let count = usize::from(rows);
++    let start = lines.len().saturating_sub(count);
++    let mut result = lines[start..].to_vec();
++    while result.len() < count {
++        result.push(String::new());
+     }
+-    Ok(lines)
++    Ok(result)
+ }
+ 
+ fn format_terminal(terminal: &Terminal, format: Format) -> Result<String> {
+     let bytes = terminal.format(format)?;
+-    let output = String::from_utf8_lossy(bytes.as_ref()).into_owned();
+-    if format != Format::Vt {
+-        return Ok(output);
+-    }
+-    // Ghostty restores tab stops after screen state, moving the cursor in the process.
+-    Ok(format!(
+-        "{output}\x1b[{};{}H",
+-        terminal.cursor_y()? + 1,
+-        terminal.cursor_x()? + 1,
+-    ))
++    Ok(String::from_utf8_lossy(bytes.as_ref()).into_owned())
+ }
+ 
+ fn update_offsets(info: &Arc<RwLock<ProcessInfo>>, replay: &ReplayBuffer, output_lines: u64) {
+@@ -2836,7 +2828,7 @@ mod tests {
+         let mut terminal = Terminal::new(TerminalOptions {
+             cols,
+             rows,
+-            max_scrollback: 2 * 1024 * 1024,
++            max_scrollback: GHOSTTY_SCROLLBACK,
+         })
+         .unwrap();
+         terminal.vt_write(input.as_bytes());

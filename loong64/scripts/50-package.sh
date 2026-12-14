@@ -10,5 +10,5 @@ mkdir -p "$OUTDIR"
 
 bash "$HERE/pack-deb.sh" "$OPENCODE_VERSION" "$BIN" "$OUTDIR"
 bash "$HERE/pack-standalone.sh" "$OPENCODE_VERSION" "$BIN" "$OUTDIR"
-( cd "$OUTDIR" && sha256sum ./*.deb ./*.tar.gz > SHA256SUMS )
+( cd "$OUTDIR" && sha256sum ./*.deb ./*.tar.gz ./*.tar.xz ./*.part-* > SHA256SUMS 2>/dev/null || true )
 ls -lh "$OUTDIR"

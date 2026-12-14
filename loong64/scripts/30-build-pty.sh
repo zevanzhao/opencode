@@ -5,6 +5,8 @@ set -euo pipefail
 source "$(dirname "$0")/config.sh"
 
 export PATH="$(dirname "$ZIG16"):$PATH"
+# The opencode build pins a portable CPU for release Ghostty builds.
+export OPENCODE_ZIG_CPU=baseline
 cd "$SRC/opencode/packages/process-daemon"
 cargo build --release
 

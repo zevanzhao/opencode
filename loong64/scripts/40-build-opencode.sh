@@ -6,6 +6,8 @@ source "$(dirname "$0")/config.sh"
 export PATH="$(dirname "$BUN"):$PATH"
 export OPENCODE_ALLOW_BUN_MISMATCH=1
 export OPENCODE_CHANNEL=latest
+# Workbox runs before Rolldown writes its output; skip the optional service worker.
+export OPENCODE_NO_PWA=1
 
 cd "$SRC/opencode"
 
@@ -34,10 +36,10 @@ else
   echo "warning: opencode-pty is not built; the embedded terminal will be disabled"
 fi
 
-# --skip-web-ui  : the embedded browser UI needs lightningcss, which has no
-#                  loong64 build. The TUI (OpenTUI) is unaffected.
+# The embedded Web UI needs lightningcss and Rolldown built by scripts/15/16,
+# and node available to `vite build`.
 # --skip-ripgrep : no loong64 ripgrep asset is bundled; the runtime uses the
 #                  system `rg` (ripgrep package).
-bun run ./packages/cli/script/build.ts --single --skip-install --skip-web-ui --skip-ripgrep
+bun run ./packages/cli/script/build.ts --single --skip-install --skip-ripgrep
 
 echo "binary: $SRC/opencode/packages/cli/dist/cli-linux-loong64/bin/opencode"

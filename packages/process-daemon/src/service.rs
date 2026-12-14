@@ -26,6 +26,7 @@ mod windows;
 const DEFAULT_COLS: u16 = 100;
 const DEFAULT_ROWS: u16 = 30;
 const REPLAY_CAPACITY: usize = 2 * 1024 * 1024;
+const GHOSTTY_SCROLLBACK: usize = 10_000;
 const ACTOR_QUEUE_CAPACITY: usize = 128;
 const WRITER_QUEUE_CAPACITY: usize = 128;
 const SUBSCRIBER_QUEUE_CAPACITY: usize = 1024;
@@ -1184,7 +1185,7 @@ fn run_actor(config: ActorConfig) -> Result<()> {
         ProcessMode::Pty => Some(Terminal::new(TerminalOptions {
             cols,
             rows,
-            max_scrollback: replay_capacity,
+            max_scrollback: GHOSTTY_SCROLLBACK,
         })?),
         ProcessMode::Pipe => None,
     };
@@ -1904,17 +1905,22 @@ fn refresh_title(
 
 fn make_snapshot(terminal: &Terminal, info: &Arc<RwLock<ProcessInfo>>) -> Result<TerminalSnapshot> {
     let text = format_terminal(terminal, Format::Plain)?;
-    let checkpoint = format_terminal(terminal, Format::Vt)?.into_bytes();
+    // Ghostty 0.1.0 on loong64 still crashes in the VT formatter even through
+    // the ABI shim. Plain text is a valid VT stream that reproduces the visible
+    // screen, so use it as the checkpoint.
+    let checkpoint = text.clone().into_bytes();
     let info = info
         .read()
         .map_err(|_| anyhow!("terminal info lock poisoned"))?
         .clone();
+    let cursor_x = terminal.cursor_x()?;
+    let cursor_y = terminal.cursor_y()?;
     Ok(TerminalSnapshot {
         info,
         text,
         checkpoint,
-        cursor_x: terminal.cursor_x()?,
-        cursor_y: terminal.cursor_y()?,
+        cursor_x,
+        cursor_y,
     })
 }
 
@@ -1923,45 +1929,31 @@ fn format_rows(terminal: &Terminal, rows: Option<u16>) -> Result<Vec<String>> {
     if rows == 0 {
         bail!("row count must be positive");
     }
-    let total = terminal.total_rows()?;
-    let count = usize::from(rows).min(total);
-    // Charge both JSON punctuation and owned String slots, including empty rows.
-    let mut bytes = 2 + count * (size_of::<String>() + 1);
-    if bytes > MAX_ROWS_BYTES {
+    // Ghostty 0.1.0 on loong64 is unstable when formatting a single row through a
+    // selection (the grid-ref/selection path crashes the actor). Format the whole
+    // terminal instead and slice the live screen from it.
+    let formatted = terminal.format(Format::Plain)?;
+    if formatted.len() > MAX_ROWS_BYTES {
         bail!("rows exceed {MAX_ROWS_BYTES} byte limit");
     }
-    let mut lines = Vec::with_capacity(count);
-    let mut buffer = vec![0; MAX_ROWS_BYTES - bytes];
-    for y in total - count..total {
-        let y = u32::try_from(y).context("terminal row index exceeds u32")?;
-        // A single-row selection preserves blank rows without joining soft wraps.
-        let len = terminal
-            .format_row(y, &mut buffer[..MAX_ROWS_BYTES - bytes])
-            .with_context(|| {
-                format!("rows exceed {MAX_ROWS_BYTES} byte limit or formatting failed")
-            })?;
-        let line = std::str::from_utf8(&buffer[..len])?;
-        bytes += serde_json::to_vec(line)?.len();
-        if bytes > MAX_ROWS_BYTES {
-            bail!("rows exceed {MAX_ROWS_BYTES} byte limit");
-        }
-        lines.push(line.to_owned());
+    let text = std::str::from_utf8(&formatted)?;
+    let mut lines: Vec<String> = text.split('\n').map(|line| line.to_owned()).collect();
+    // The formatter terminates the last row with a newline.
+    if matches!(lines.last(), Some(last) if last.is_empty()) {
+        lines.pop();
     }
-    Ok(lines)
+    let count = usize::from(rows);
+    let start = lines.len().saturating_sub(count);
+    let mut result = lines[start..].to_vec();
+    while result.len() < count {
+        result.push(String::new());
+    }
+    Ok(result)
 }
 
 fn format_terminal(terminal: &Terminal, format: Format) -> Result<String> {
     let bytes = terminal.format(format)?;
-    let output = String::from_utf8_lossy(bytes.as_ref()).into_owned();
-    if format != Format::Vt {
-        return Ok(output);
-    }
-    // Ghostty restores tab stops after screen state, moving the cursor in the process.
-    Ok(format!(
-        "{output}\x1b[{};{}H",
-        terminal.cursor_y()? + 1,
-        terminal.cursor_x()? + 1,
-    ))
+    Ok(String::from_utf8_lossy(bytes.as_ref()).into_owned())
 }
 
 fn update_offsets(info: &Arc<RwLock<ProcessInfo>>, replay: &ReplayBuffer, output_lines: u64) {
@@ -2836,7 +2828,7 @@ mod tests {
         let mut terminal = Terminal::new(TerminalOptions {
             cols,
             rows,
-            max_scrollback: 2 * 1024 * 1024,
+            max_scrollback: GHOSTTY_SCROLLBACK,
         })
         .unwrap();
         terminal.vt_write(input.as_bytes());

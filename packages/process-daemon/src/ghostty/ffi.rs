@@ -635,6 +635,14 @@ unsafe extern "C" {
     ) -> GhosttyResult;
 }
 unsafe extern "C" {
+    pub fn opencode_ghostty_formatter_terminal_new(
+        allocator: *const GhosttyAllocator,
+        formatter: *mut GhosttyFormatter,
+        terminal: GhosttyTerminal,
+        options: *const GhosttyFormatterTerminalOptions,
+    ) -> GhosttyResult;
+}
+unsafe extern "C" {
     pub fn ghostty_formatter_format_buf(
         formatter: GhosttyFormatter,
         buf: *mut u8,

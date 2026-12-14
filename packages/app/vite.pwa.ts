@@ -14,6 +14,10 @@ export function onDemandAsset(path: string) {
 }
 
 export function serviceWorker(directory: string) {
+  // loong64: Workbox's glob runs before the rolldown output is written, so the
+  // precache manifest is empty. A service worker is optional for `opencode web`;
+  // skip it when OPENCODE_NO_PWA=1.
+  if (process.env.OPENCODE_NO_PWA === "1") return { name: "opencode-pwa-disabled" } as any
   return VitePWA({
     strategies: "generateSW",
     registerType: "prompt",

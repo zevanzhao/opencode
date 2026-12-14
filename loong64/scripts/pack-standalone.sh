@@ -8,5 +8,11 @@ cp -a "$BIN/opencode" "$BIN/libopentui.so" "$BIN/parcel-watcher.node" "$BIN/libf
 chmod 755 "$WORK"/*
 mkdir -p "$OUT"
 tar -czf "$OUT/opencode-linux-loong64-${VER}.tar.gz" -C "$WORK" .
+tar -cJf "$OUT/opencode-linux-loong64-${VER}.tar.xz" -C "$WORK" .
 cp -f "$OUT/opencode-linux-loong64-${VER}.tar.gz" "$OUT/opencode-linux-loong64.tar.gz"
-echo "built $OUT/opencode-linux-loong64-${VER}.tar.gz"
+# GitHub's per-file limit is 100 MiB; split the larger gzip for branch uploads.
+if [ "$(stat -c%s "$OUT/opencode-linux-loong64-${VER}.tar.gz")" -gt 104857600 ]; then
+  rm -f "$OUT"/opencode-linux-loong64-${VER}.tar.gz.part-*
+  split -b 90M "$OUT/opencode-linux-loong64-${VER}.tar.gz" "$OUT/opencode-linux-loong64-${VER}.tar.gz.part-"
+fi
+echo "built $OUT/opencode-linux-loong64-${VER}.tar.gz and .tar.xz"

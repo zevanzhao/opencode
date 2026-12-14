@@ -1,9 +1,10 @@
-# 2.5.1
-784c9425213a9383c708d1da7a122d735830a1608cd0a091bac815f7bf842ae4  opencode_2.5.1_loong64.deb
-76724c98ecc10edae2fda13a43b8ca88105861ab62dbe3889895f0ac9adb79c3  opencode-linux-loong64-2.5.1.tar.gz
-76724c98ecc10edae2fda13a43b8ca88105861ab62dbe3889895f0ac9adb79c3  opencode-linux-loong64.tar.gz
+# 2.5.1 (TUI + PTY + Web UI)
+43278c0c167a02c98c3a3c14d9dfe576fbf205d06d9a8336a126bc7b0d11d821  opencode_2.5.1_loong64.deb
+e89a216dc290a5315bd0a8632bdd23b8086263c1899fcb9107a8e9b27e20f9f6  opencode-linux-loong64-2.5.1.tar.gz
+512f92522f997c65633f6353bd5802f18641f457e0f7140c016da4457cbbe474  opencode-linux-loong64-2.5.1.tar.xz
+314c016ae36afbe60de9a2a35e56ddb6cbfe9e0ee308115829b7a2aaa6973526  opencode-linux-loong64-2.5.1.tar.gz.part-aa
+7e1765b6ccbdd6963674babd6b8dcfbf82eab2e70c76a9b6db7f953a3addc4b0  opencode-linux-loong64-2.5.1.tar.gz.part-ab
 
-# 1.18.15
+# 1.18.15 baseline
 b02cac53a79474b0fc9ce13a0918ebbc5b659a80a52fd882d544e649b78ec9a8  opencode_1.18.15_loong64.deb
 783205d4e8f521097e887d1380419fa8ea8210846d0bedab576018e814c03023  opencode-linux-loong64-1.18.15.tar.gz
-783205d4e8f521097e887d1380419fa8ea8210846d0bedab576018e814c03023  opencode-linux-loong64.tar.gz

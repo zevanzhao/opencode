@@ -11,11 +11,15 @@ Based on the work in
 
 | opencode | status | artifacts |
 | --- | --- | --- |
-| **2.5.1** | primary target | `opencode_2.5.1_loong64.deb`, `opencode-linux-loong64-2.5.1.tar.gz` |
+| **2.5.1** | TUI + PTY + Web UI | `opencode_2.5.1_loong64.deb`, `opencode-linux-loong64-2.5.1.tar.gz` (and `.tar.xz`) |
 | 1.18.15 | known-good baseline | `opencode_1.18.15_loong64.deb`, `opencode-linux-loong64-1.18.15.tar.gz` |
 
 All binaries are native `ELF 64-bit LSB ... LoongArch` executables built on a
 3B6000 (Loongson 3B6000, Debian forky/sid, la64v1.0).
+
+GitHub limits a single file in a normal branch to 100 MiB, so the 122 MB
+`tar.gz` is published as 90 MiB + 32 MiB parts (reassemble with `cat`) and as a
+single 86 MB `.tar.xz`. A GitHub Release may also carry the unsplit `.tar.gz`.
 
 ## Install
 
@@ -24,14 +28,14 @@ All binaries are native `ELF 64-bit LSB ... LoongArch` executables built on a
 sudo dpkg -i opencode_2.5.1_loong64.deb
 
 # or standalone
-tar -xzf opencode-linux-loong64-2.5.1.tar.gz
+tar -xzf opencode-linux-loong64-2.5.1.tar.gz   # or: tar -xJf ...tar.xz
 ./opencode --version
 ```
 
-The standalone archive expects the four files to stay in the same directory:
+The standalone archive expects the four files in the same directory:
 `opencode`, `libopentui.so`, `parcel-watcher.node`, `libfff_c.so`.
 
-`opencode` uses the system `rg` (ripgrep) for search, so install it:
+`opencode` uses the system `rg` for search:
 
 ```sh
 sudo apt install ripgrep
@@ -39,40 +43,43 @@ sudo apt install ripgrep
 
 ## What works
 
-- CLI / headless server (`opencode`, `opencode serve`, `opencode models`, ...)
+- CLI / headless server (`opencode`, `opencode serve`, `opencode web`, ...)
 - TUI, via a native `libopentui.so` built from OpenTUI 0.9.13
+- Integrated terminal, via `opencode-pty` (Ghostty VT) built from source
+- Embedded Web UI (Vite 8 + Rolldown + Tailwind 4.3.3)
 - File search, via a native `libfff_c.so` built from fff 0.10.5
-- File watching, via a native `@parcel/watcher` 2.5.1 binding
-- Shell execution / bash tool (uses `CrossSpawnSpawner`, not the PTY helper)
+- File watching, via `@parcel/watcher` 2.5.1
+- Shell execution / bash tool (`CrossSpawnSpawner`)
 
 ## Known limitations
 
-These are deliberate degradations; see `docs/BUILD-loong64.md` for details.
-
-- **Embedded web UI is disabled** (`--skip-web-ui`). It needs `lightningcss`,
-  which has no linux-loong64 build.
-- **Integrated terminal (persistent PTY) is not included.** `scripts/30-build-pty.sh`
-  builds it from source, but Ghostty's Zig dependency fetch fails on this target
-  (`HttpConnectionClosing`). The core bash tool still works.
+- **Service worker (PWA) is disabled** (`OPENCODE_NO_PWA=1`). Workbox runs before
+  Rolldown writes its output, so the precache manifest is empty. The Web UI
+  itself works; only offline install/PWA caching is missing.
 - **iroh / machine-link is disabled** (`@number0/iroh` has no loong64 build).
 - **No bundled ripgrep**: the runtime uses the system `rg`.
-- `bun-pty`'s x64 prebuilds are still embedded inside the executable but are
-  never loaded on loong64; opencode uses the separate `opencode-pty` helper.
-- Built with bun 1.4.0 for loong64. opencode 2.5.1 asks for bun 1.4.4; the
-  version check is relaxed with `OPENCODE_ALLOW_BUN_MISMATCH=1` (see the patch).
+- Ghostty VT's **VT-format checkpoint** still crashes on loong64, so terminal
+  snapshots use plain text as the checkpoint. The visible screen and cursor are
+  preserved; SGR styles are not replayed on reattach.
+- Ghostty's scrollback is capped at 10,000 lines (the 2M replay buffer is
+  unchanged); formatting a 2M-line scrollback exhausts memory on this build.
+- `bun-pty`'s x64 prebuilds are embedded but never loaded; opencode uses
+  `opencode-pty`.
+- Built with bun 1.4.0 for loong64. The 2.5.1 version check is relaxed with
+  `OPENCODE_ALLOW_BUN_MISMATCH=1`.
 
 ## Build
 
 Everything is built on the target machine (native loong64). Requirements:
 
-- Debian forky/sid (or any loong64 glibc distro) with `gcc`, `g++`, `make`,
-  `python3`, `cargo`, `git`, `curl`, `zig` toolchain from the script
-- `node` + `libnode-dev` for `bun install` (tree-sitter grammars)
-- ~15 GB free disk, several GB RAM (the binary is ~310 MB)
+- Debian forky/sid (or similar loong64 glibc distro), `gcc`, `g++`, `make`,
+  `python3`, `cargo`, `git`, `curl`, `node` + `libnode-dev`
+- ~20 GB free disk, several GB RAM (the final binary is ~338 MB)
 
 ```sh
 ./build-all.sh
 ```
 
-Step-by-step instructions, versions and troubleshooting:
+Step-by-step instructions, exact versions, native-module builds (OpenTUI,
+Ghostty, fff, lightningcss, Rolldown) and troubleshooting:
 [docs/BUILD-loong64.md](docs/BUILD-loong64.md).
