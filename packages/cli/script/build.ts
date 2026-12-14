@@ -2,6 +2,7 @@
 
 import { $ } from "bun"
 import { createHash } from "node:crypto"
+import { existsSync } from "node:fs"
 import { mkdir, rm } from "fs/promises"
 import path from "path"
 import { Script } from "@opencode/script"
@@ -42,11 +43,12 @@ const modelsSnapshot = modelsSnapshotPlugin(await bundledModelsSnapshot())
 
 const allTargets: {
   os: string
-  arch: "arm64" | "x64"
+  arch: "arm64" | "x64" | "loong64"
   abi?: "musl"
   avx2?: false
 }[] = [
   { os: "linux", arch: "arm64" },
+  { os: "linux", arch: "loong64" },
   { os: "linux", arch: "x64" },
   { os: "linux", arch: "x64", avx2: false },
   { os: "linux", arch: "arm64", abi: "musl" },
@@ -130,6 +132,82 @@ const wsReexportPlugin: BunPlugin = {
   },
 }
 
+// LoongArch64 (loong64) native sidecars. OpenTUI, Parcel and FFF have no
+// linux-loong64 npm packages, so their native libraries are copied next to the
+// executable and the bundled loaders are patched to use those files.
+const loong64Sidecars = {
+  opentui: "libopentui.so",
+  parcel: "parcel-watcher.node",
+  fff: "libfff_c.so",
+} as const
+
+function loong64Sidecar(env: string): string {
+  const resolved = process.env[env]
+  if (!resolved || !existsSync(resolved)) throw new Error(`Missing ${env} pointing to a loong64 native library`)
+  return resolved
+}
+
+const createOpenTUILoong64NativePlugin = (sidecar: string): BunPlugin => ({
+  name: "opencode-opentui-loong64-native-sidecar",
+  setup(build) {
+    build.onLoad({ filter: /@opentui\/core\/chunk-bun-[^/]+\.js$/ }, async (args) => {
+      const contents = await Bun.file(args.path).text()
+      const needle = [
+        "async function resolveNativeLibraryPath() {",
+        "  const asset = getNativeAssetDescriptor(getCurrentNodeAssetTarget());",
+      ].join("\n")
+      if (!contents.includes(needle)) return
+      let patched = contents.replace(
+        needle,
+        [
+          "async function resolveNativeLibraryPath() {",
+          '  if (process.platform === "linux" && process.arch === "loong64") {',
+          `    return resolve2(process.execPath, "..", ${JSON.stringify(sidecar)});`,
+          "  }",
+          "  const asset = getNativeAssetDescriptor(getCurrentNodeAssetTarget());",
+        ].join("\n"),
+      )
+      patched = patched.replace(
+        'var pointerSize = process.arch === "x64" || process.arch === "arm64" ? 8 : 4;',
+        'var pointerSize = process.arch === "x64" || process.arch === "arm64" || process.arch === "loong64" ? 8 : 4;',
+      )
+      patched = patched.replace(
+        /return (bun\d*)\.toArrayBuffer\((toBunPointer\d*)\(pointer\), offset, (length\d*)\);/g,
+        [
+          "const buffer = $1.toArrayBuffer($2(pointer), offset, $3);",
+          "      if (buffer instanceof Error) {",
+          "        throw buffer;",
+          "      }",
+          "      return buffer;",
+        ].join("\n"),
+      )
+      return { loader: "js", contents: patched }
+    })
+  },
+})
+
+const createFFFLoong64NativePlugin = (sidecar: string): BunPlugin => ({
+  name: "opencode-fff-loong64-native-sidecar",
+  setup(build) {
+    build.onLoad({ filter: /@ff-labs\/fff-bun\/src\/embedded\.(?:ts|js)$/ }, () => ({
+      loader: "ts",
+      contents: [
+        'import path from "path"',
+        `export const embeddedLibPath: string | null = path.join(path.dirname(process.execPath), ${JSON.stringify(sidecar)})`,
+      ].join("\n"),
+    }))
+    build.onLoad({ filter: /@ff-labs\/fff-bun\/src\/ffi\.(?:ts|js)$/ }, async (args) => {
+      const contents = await Bun.file(args.path).text()
+      const needle = [
+        '  const isEmbedded = embeddedLibPath?.includes("$bunfs") ?? false;',
+        "  const binaryPath = isEmbedded ? embeddedLibPath : (findBinary() ?? embeddedLibPath);",
+      ].join("\n")
+      if (!contents.includes(needle)) return
+      return { loader: "ts", contents: contents.replace(needle, "  const binaryPath = embeddedLibPath ?? findBinary();") }
+    })
+  },
+})
+
 for (const item of targets) {
   const opencodePty = await resolveOpencodePty({
     platform: item.os,
@@ -176,7 +254,13 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
     name: "parcel-watcher-binding",
     setup(build) {
       build.onLoad({ filter: /filesystem[/\\]watcher-binding\.ts$/ }, () => ({
-        contents: `export default () => require(${JSON.stringify(parcelWatcherPackage)})`,
+        contents:
+          item.arch === "loong64"
+            ? [
+                'import path from "path"',
+                `export default () => require(process.env.OPENCODE_PARCEL_WATCHER_PATH ?? path.join(path.dirname(process.execPath), ${JSON.stringify(loong64Sidecars.parcel)}))`,
+              ].join("\n")
+            : `export default () => require(${JSON.stringify(parcelWatcherPackage)})`,
         loader: "js",
       }))
     },
@@ -184,7 +268,7 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
   // The machine link's Iroh binding: this target's native package is embedded, and a target with none (Intel Macs)
   // gets `undefined`, which the server takes as Iroh being unavailable.
   const irohPackage =
-    item.os === "darwin" && item.arch === "x64"
+    (item.os === "darwin" && item.arch === "x64") || item.arch === "loong64"
       ? undefined
       : `@number0/iroh-${item.os}-${item.arch}${item.os === "linux" ? `-${item.abi === "musl" ? "musl" : "gnu"}` : item.os === "win32" ? "-msvc" : ""}`
   const irohBindingPlugin: BunPlugin = {
@@ -200,6 +284,10 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
   const name = target.replace(binary, "cli")
   const executablePath = await compileExecutable(item)
   console.log(`building ${name}`)
+  const loong64 = item.os === "linux" && item.arch === "loong64"
+  const opentuiLoong64Library = loong64 ? loong64Sidecar("OPENTUI_LOONG64_LIB") : undefined
+  const parcelWatcherLoong64Binding = loong64 ? loong64Sidecar("PARCEL_WATCHER_LOONG64_NODE") : undefined
+  const fffLoong64Library = loong64 ? loong64Sidecar("FFF_LOONG64_LIB") : undefined
   const result = await Bun.build({
     entrypoints: ["./src/index.ts", "./src/photon-worker.ts", "./src/claude-folder-worker.ts"],
     tsconfig: "./tsconfig.json",
@@ -213,14 +301,16 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
       pluginRuntimePlugin,
       wsReexportPlugin,
       simulationGraphPlugin,
+      ...(opentuiLoong64Library ? [createOpenTUILoong64NativePlugin(loong64Sidecars.opentui)] : []),
+      ...(fffLoong64Library ? [createFFFLoong64NativePlugin(loong64Sidecars.fff)] : []),
       modelsSnapshot,
     ],
     external: ["node-gyp"],
     format: "esm",
-    minify: true,
+    minify: item.arch !== "loong64",
     bytecode: true,
     sourcemap: Script.channel === "dev" || Script.channel === "local" ? "inline" : "none",
-    splitting: true,
+    splitting: item.arch !== "loong64",
     compile: {
       autoloadBunfig: false,
       autoloadDotenv: false,
@@ -255,6 +345,13 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
     for (const log of result.logs) console.error(log)
     process.exit(1)
   }
+  if (opentuiLoong64Library)
+    await Bun.write(path.join(outdir, name, "bin", loong64Sidecars.opentui), Bun.file(opentuiLoong64Library))
+  if (parcelWatcherLoong64Binding)
+    await Bun.write(path.join(outdir, name, "bin", loong64Sidecars.parcel), Bun.file(parcelWatcherLoong64Binding))
+  if (fffLoong64Library)
+    await Bun.write(path.join(outdir, name, "bin", loong64Sidecars.fff), Bun.file(fffLoong64Library))
+
   verifySimulationGraph(simulationInputs)
   await NativeArch.verify(path.join(outdir, name, "bin", item.os === "win32" ? `${binary}.exe` : binary), item.arch)
 

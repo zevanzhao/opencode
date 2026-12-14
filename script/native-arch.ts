@@ -9,7 +9,7 @@ type Image = {
 }
 
 const PE_MACHINES: Record<number, string> = { 0x8664: "x64", 0xaa64: "arm64", 0x014c: "x86", 0x01c4: "arm" }
-const ELF_MACHINES: Record<number, string> = { 62: "x64", 183: "arm64", 3: "x86", 40: "arm" }
+const ELF_MACHINES: Record<number, string> = { 62: "x64", 183: "arm64", 258: "loong64", 3: "x86", 40: "arm" }
 const MACHO_CPUS: Record<number, string> = { 0x01000007: "x64", 0x0100000c: "arm64", 7: "x86", 12: "arm" }
 
 export namespace NativeArch {
@@ -29,9 +29,17 @@ export namespace NativeArch {
    * wrong-architecture library loads only on the machine that needs it, so it ships unnoticed: 2.0.27's ARM64
    * Windows CLI embedded an x64 rust_pty.dll and could not open a terminal.
    */
-  export async function verify(file: string, arch: "x64" | "arm64") {
+  export async function verify(file: string, arch: "x64" | "arm64" | "loong64") {
     const found = images(await readFile(file))
     if (found[0]?.offset !== 0) throw new Error(`${file} is not a native executable or library`)
+    // loong64 builds still carry cross-platform helper libraries (for example
+    // bun-pty's x64 prebuilds) that are never loaded on loong64. Only the main
+    // executable image needs to match.
+    if (arch === "loong64") {
+      if (!found[0].arches.includes("loong64"))
+        throw new Error(`${file} must be a loong64 executable, but its main image is ${found[0].arches.join("+")}`)
+      return
+    }
     const wrong = found.filter((image) => !image.arches.includes(arch))
     if (wrong.length === 0) return
     throw new Error(

@@ -1,0 +1,43 @@
+#!/bin/bash
+# Build the opencode 2.5.1 CLI for linux-loong64.
+set -euo pipefail
+source "$(dirname "$0")/config.sh"
+
+export PATH="$(dirname "$BUN"):$PATH"
+export OPENCODE_ALLOW_BUN_MISMATCH=1
+export OPENCODE_CHANNEL=latest
+
+cd "$SRC/opencode"
+
+if [ ! -d node_modules ]; then
+  echo "node_modules is missing; running bun install (needs node + libnode headers on Debian)"
+  bun install
+fi
+
+# Bun skips @ff-labs/fff-bun on loong64 because its package.json advertises
+# cpu: ["x64", "arm64"]. Install it manually; the build replaces its native
+# loader with the loong64 sidecar built by scripts/20-build-fff.sh.
+if [ ! -d packages/core/node_modules/@ff-labs/fff-bun ]; then
+  tmp="$(mktemp -d)"
+  curl -fL --retry 3 -o "$tmp/fff.tgz" https://registry.npmjs.org/@ff-labs/fff-bun/-/fff-bun-0.10.5.tgz
+  for dest in node_modules/@ff-labs/fff-bun packages/core/node_modules/@ff-labs/fff-bun; do
+    mkdir -p "$(dirname "$dest")"; rm -rf "$dest"; mkdir -p "$dest"
+    tar -xzf "$tmp/fff.tgz" -C "$dest" --strip-components=1
+  done
+  rm -rf "$tmp"
+fi
+
+if [ -x "$OPENCODE_PTY_BIN" ]; then
+  export OPENCODE_PTY_BIN
+else
+  unset OPENCODE_PTY_BIN
+  echo "warning: opencode-pty is not built; the embedded terminal will be disabled"
+fi
+
+# --skip-web-ui  : the embedded browser UI needs lightningcss, which has no
+#                  loong64 build. The TUI (OpenTUI) is unaffected.
+# --skip-ripgrep : no loong64 ripgrep asset is bundled; the runtime uses the
+#                  system `rg` (ripgrep package).
+bun run ./packages/cli/script/build.ts --single --skip-install --skip-web-ui --skip-ripgrep
+
+echo "binary: $SRC/opencode/packages/cli/dist/cli-linux-loong64/bin/opencode"

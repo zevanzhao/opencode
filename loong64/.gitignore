@@ -1,0 +1,4 @@
+out/
+*.deb
+*.tar.gz
+node_modules/
