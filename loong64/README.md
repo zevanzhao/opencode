@@ -87,3 +87,6 @@ Everything is built on the target machine (native loong64). Requirements:
 Step-by-step instructions, exact versions, native-module builds (OpenTUI,
 Ghostty, fff, lightningcss, Rolldown) and troubleshooting:
 [docs/BUILD-loong64.md](docs/BUILD-loong64.md).
+
+完整构建/打包经验与踩坑记录：
+[docs/BUILD-EXPERIENCE.md](docs/BUILD-EXPERIENCE.md)。
