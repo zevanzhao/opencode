@@ -11,7 +11,7 @@ Based on the work in
 
 | opencode | status | artifacts |
 | --- | --- | --- |
-| **2.5.1** | TUI + PTY + Web UI | `opencode_2.5.1_loong64.deb`, `opencode-linux-loong64-2.5.1.tar.gz` (and `.tar.xz`) |
+| **2.5.1** | TUI + PTY + Web UI + embedded rg | `opencode_2.5.1_loong64.deb`, `opencode-linux-loong64-2.5.1.tar.gz` (and `.tar.xz`) |
 | 1.18.15 | known-good baseline | `opencode_1.18.15_loong64.deb`, `opencode-linux-loong64-1.18.15.tar.gz` |
 
 All binaries are native `ELF 64-bit LSB ... LoongArch` executables built on a
@@ -35,11 +35,8 @@ tar -xzf opencode-linux-loong64-2.5.1.tar.gz   # or: tar -xJf ...tar.xz
 The standalone archive expects the four files in the same directory:
 `opencode`, `libopentui.so`, `parcel-watcher.node`, `libfff_c.so`.
 
-`opencode` uses the system `rg` for search:
-
-```sh
-sudo apt install ripgrep
-```
+ripgrep 16.0.0 is embedded in the binary; no external `rg` package is
+required. The runtime still prefers a system `rg` if one is installed.
 
 ## What works
 
@@ -49,6 +46,7 @@ sudo apt install ripgrep
 - Embedded Web UI (Vite 8 + Rolldown + Tailwind 4.3.3)
 - File search, via a native `libfff_c.so` built from fff 0.10.5
 - File watching, via a rebuilt `@parcel/watcher` 2.5.1 binding (no libnode dependency)
+- Embedded ripgrep 16.0.0 (built without pcre2; `-pcre2`), no system rg needed
 - Shell execution / bash tool (`CrossSpawnSpawner`)
 
 ## Known limitations
@@ -58,8 +56,9 @@ sudo apt install ripgrep
   worker registration is also disabled; the Web UI works online, but offline
   install/PWA caching is missing.
 - **iroh / machine-link is disabled** (`@number0/iroh` has no loong64 build).
-- **No bundled ripgrep**: the runtime uses the system `rg`; the deb depends on
-  the `ripgrep` package. Embedding the system rg 16.0.0 is the planned follow-up.
+- **bun is 1.4.0, not 1.4.4**: bun 1.4.4/1.4.5 require WebKit `d6375c72`, but
+  only `c9ad5813` loong64 WebKit prebuilts exist. The version check is relaxed;
+  no runtime failure is known.
 - Ghostty VT's **VT-format checkpoint** still crashes on loong64, so terminal
   snapshots use plain text as the checkpoint. The visible screen and cursor are
   preserved; SGR styles are not replayed on reattach.
@@ -71,8 +70,7 @@ sudo apt install ripgrep
   video/audio terminal features do not.
 - Do not use `opencode upgrade`: the official updater has no loong64 artifact.
   Install from the deb/tar.
-- Built with bun 1.4.0 for loong64. The 2.5.1 version check is relaxed with
-  `OPENCODE_ALLOW_BUN_MISMATCH=1`.
+- Built with bun 1.4.0 for loong64; see the bun limitation above.
 
 ## Build
 
@@ -80,7 +78,7 @@ Everything is built on the target machine (native loong64). Requirements:
 
 - Debian forky/sid (or similar loong64 glibc distro), `gcc`, `g++`, `make`,
   `python3`, `cargo`, `git`, `curl`, `node` + `libnode-dev`
-- ~20 GB free disk, several GB RAM (the final binary is ~338 MB)
+- ~20 GB free disk, several GB RAM (the final binary is ~343 MB)
 
 ```sh
 ./build-all.sh

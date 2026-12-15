@@ -18,6 +18,7 @@ Produced on a Loongson 3B6000, Debian forky/sid (la64v1.0, glibc), 24 CPUs.
 | lightningcss | 1.33.0 | `parcel-bundler/lightningcss` | Vite 8 CSS minify |
 | Rolldown | 1.2.5 | `rolldown/rolldown` | Vite 8 bundler |
 | @parcel/watcher | 2.5.1 | built from `node_modules` | loong64 N-API binding |
+| ripgrep | 16.0.0 | `BurntSushi/ripgrep` | embedded search binary |
 
 ## Patches
 
@@ -56,6 +57,7 @@ export PREFIX=$HOME/loong64-build
 ./scripts/00-fetch.sh
 ./scripts/05-install-deps.sh
 ./scripts/12-build-parcel-watcher.sh
+./scripts/13-build-ripgrep.sh
 ./scripts/10-build-opentui.sh
 ./scripts/20-build-fff.sh
 ./scripts/30-build-pty.sh
@@ -74,9 +76,13 @@ export PREFIX=$HOME/loong64-build
 this step the service logs `watcher backend not supported` and file watching is
 disabled. The rebuilt addon has no libnode dependency.
 
+`13-build-ripgrep.sh` builds ripgrep 16.0.0 without pcre2 and installs it at
+`$OPENCODE_RIPGREP_PATH`; `40-build-opencode.sh` embeds it. The deb's ripgrep
+dependency is removed (it depends on libc6, ca-certificates and libgcc-s1).
+
 `40-build-opencode.sh` sets `OPENCODE_NO_PWA=1`, runs
-`bun .../script/build.ts --single --skip-install --skip-ripgrep`, and embeds the
-PTY helper. The app build (`vite build`) spawns `node`, so `node` must work
+`bun .../script/build.ts --single --skip-install`, embeds the PTY helper and the
+local ripgrep binary. The app build (`vite build`) spawns `node`, so `node` must work
 before this step.
 
 ## Native Web UI modules
@@ -149,6 +155,8 @@ bind-mount a minimal `/usr/share/nodejs` tree (`undici/undici-fetch.js`,
 - **`watcher backend not supported` / `libnode.so.127` missing** — rebuild
   `@parcel/watcher` with `scripts/12-build-parcel-watcher.sh`; the phorcys
   sidecar is a Node addon linked against Node 22's libnode.
+- **bun 1.4.4/1.4.5**: they pin WebKit `d6375c72`, while loong64 only has
+  `c9ad5813` prebuilts; keep bun 1.4.0 or build WebKit first.
 - **`@ff-labs/fff-bun` missing after `bun install`** — its `cpu` field is
   `["x64","arm64"]`; `40-build-opencode.sh` installs it manually.
 - **Native arch verification fails on embedded x64 libraries** — the loong64

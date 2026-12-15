@@ -29,6 +29,12 @@ if [ ! -d packages/core/node_modules/@ff-labs/fff-bun ]; then
   rm -rf "$tmp"
 fi
 
+if [ ! -x "$OPENCODE_RIPGREP_PATH" ]; then
+  echo "missing $OPENCODE_RIPGREP_PATH; run scripts/13-build-ripgrep.sh" >&2
+  exit 1
+fi
+export OPENCODE_RIPGREP_PATH
+
 if [ -x "$OPENCODE_PTY_BIN" ]; then
   export OPENCODE_PTY_BIN
 else
@@ -38,8 +44,7 @@ fi
 
 # The embedded Web UI needs lightningcss and Rolldown built by scripts/15/16,
 # and node available to `vite build`.
-# --skip-ripgrep : no loong64 ripgrep asset is bundled; the runtime uses the
-#                  system `rg` (ripgrep package).
-bun run ./packages/cli/script/build.ts --single --skip-install --skip-ripgrep
+# OPENCODE_RIPGREP_PATH embeds the locally built ripgrep 16.0.0.
+bun run ./packages/cli/script/build.ts --single --skip-install
 
 echo "binary: $SRC/opencode/packages/cli/dist/cli-linux-loong64/bin/opencode"

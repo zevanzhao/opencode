@@ -53,7 +53,7 @@ Priority: optional
 Architecture: $ARCH
 Maintainer: zevanzhao <yafanzhao@163.com>
 Installed-Size: $SIZE
-Depends: libc6 (>= 2.38), ca-certificates, ripgrep
+Depends: libc6 (>= 2.38), ca-certificates, libgcc-s1
 Homepage: https://github.com/anomalyco/opencode
 Description: The open source AI coding agent (LoongArch64 build)
  OpenCode is an AI coding agent. This package contains a native
