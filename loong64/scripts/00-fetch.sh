@@ -45,15 +45,4 @@ else
   git -C opentui apply "$REPO_ROOT/patches/opentui-0.9.13-loong64.patch"
 fi
 
-# 5. Parcel watcher binding for linux-loong64 (same @parcel/watcher 2.5.1 that
-#    opencode 1.18.15 and 2.5.1 use). Taken from the phorcys 1.18.15 release.
-if [ ! -f "$PARCEL_WATCHER_LOONG64_NODE" ]; then
-  tmp="$(mktemp -d)"
-  curl -fL --retry 3 -o "$tmp/w.tgz" \
-    https://github.com/phorcys/opencode-loong64/releases/download/v1.18.15/opencode-linux-loong64-1.18.15.tgz
-  tar -xzf "$tmp/w.tgz" -C "$tmp" package/bin/parcel-watcher.node
-  cp "$tmp/package/bin/parcel-watcher.node" "$PARCEL_WATCHER_LOONG64_NODE"
-  rm -rf "$tmp"
-fi
-
 echo "sources and toolchain ready under $PREFIX"

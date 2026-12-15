@@ -13,6 +13,7 @@ export async function buildAppArchive(channel: string, version: string, options?
     OPENCODE_CHANNEL: channel,
     VITE_OPENCODE_SERVER_MODE: "origin",
     VITE_OPENCODE_VERSION: version,
+    VITE_OPENCODE_NO_PWA: process.env.OPENCODE_NO_PWA ?? "",
   })
   return AppArchive.encode(
     await Promise.all(

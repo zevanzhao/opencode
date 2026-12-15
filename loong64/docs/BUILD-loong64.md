@@ -17,7 +17,7 @@ Produced on a Loongson 3B6000, Debian forky/sid (la64v1.0, glibc), 24 CPUs.
 | lightningcss | 1.32.0 | `parcel-bundler/lightningcss` | Tailwind 4.3.3 |
 | lightningcss | 1.33.0 | `parcel-bundler/lightningcss` | Vite 8 CSS minify |
 | Rolldown | 1.2.5 | `rolldown/rolldown` | Vite 8 bundler |
-| @parcel/watcher | 2.5.1 | phorcys 1.18.15 release | loong64 `watcher.node` |
+| @parcel/watcher | 2.5.1 | built from `node_modules` | loong64 N-API binding |
 
 ## Patches
 
@@ -55,6 +55,7 @@ Produced on a Loongson 3B6000, Debian forky/sid (la64v1.0, glibc), 24 CPUs.
 export PREFIX=$HOME/loong64-build
 ./scripts/00-fetch.sh
 ./scripts/05-install-deps.sh
+./scripts/12-build-parcel-watcher.sh
 ./scripts/10-build-opentui.sh
 ./scripts/20-build-fff.sh
 ./scripts/30-build-pty.sh
@@ -66,6 +67,12 @@ export PREFIX=$HOME/loong64-build
 ./scripts/40-build-opencode.sh
 ./scripts/50-package.sh
 ```
+
+`12-build-parcel-watcher.sh` rebuilds the `@parcel/watcher` N-API addon with
+`node-gyp`. The phorcys 1.18.15 `watcher.node` was linked against
+`libnode.so.127`, which a plain Debian loong64 system does not have; without
+this step the service logs `watcher backend not supported` and file watching is
+disabled. The rebuilt addon has no libnode dependency.
 
 `40-build-opencode.sh` sets `OPENCODE_NO_PWA=1`, runs
 `bun .../script/build.ts --single --skip-install --skip-ripgrep`, and embeds the
@@ -139,6 +146,9 @@ bind-mount a minimal `/usr/share/nodejs` tree (`undici/undici-fetch.js`,
 - **Rolldown wasm: `Wasm SIMD unsupported`** — use the native binding.
 - **PWA: "Couldn't find configuration for either precaching or runtime
   caching"** — build with `OPENCODE_NO_PWA=1`.
+- **`watcher backend not supported` / `libnode.so.127` missing** — rebuild
+  `@parcel/watcher` with `scripts/12-build-parcel-watcher.sh`; the phorcys
+  sidecar is a Node addon linked against Node 22's libnode.
 - **`@ff-labs/fff-bun` missing after `bun install`** — its `cpu` field is
   `["x64","arm64"]`; `40-build-opencode.sh` installs it manually.
 - **Native arch verification fails on embedded x64 libraries** — the loong64

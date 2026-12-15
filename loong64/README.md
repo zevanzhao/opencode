@@ -48,16 +48,18 @@ sudo apt install ripgrep
 - Integrated terminal, via `opencode-pty` (Ghostty VT) built from source
 - Embedded Web UI (Vite 8 + Rolldown + Tailwind 4.3.3)
 - File search, via a native `libfff_c.so` built from fff 0.10.5
-- File watching, via `@parcel/watcher` 2.5.1
+- File watching, via a rebuilt `@parcel/watcher` 2.5.1 binding (no libnode dependency)
 - Shell execution / bash tool (`CrossSpawnSpawner`)
 
 ## Known limitations
 
 - **Service worker (PWA) is disabled** (`OPENCODE_NO_PWA=1`). Workbox runs before
-  Rolldown writes its output, so the precache manifest is empty. The Web UI
-  itself works; only offline install/PWA caching is missing.
+  Rolldown writes its output, so the precache manifest is empty. The service
+  worker registration is also disabled; the Web UI works online, but offline
+  install/PWA caching is missing.
 - **iroh / machine-link is disabled** (`@number0/iroh` has no loong64 build).
-- **No bundled ripgrep**: the runtime uses the system `rg`.
+- **No bundled ripgrep**: the runtime uses the system `rg`; the deb depends on
+  the `ripgrep` package. Embedding the system rg 16.0.0 is the planned follow-up.
 - Ghostty VT's **VT-format checkpoint** still crashes on loong64, so terminal
   snapshots use plain text as the checkpoint. The visible screen and cursor are
   preserved; SGR styles are not replayed on reattach.
@@ -65,6 +67,10 @@ sudo apt install ripgrep
   unchanged); formatting a 2M-line scrollback exhausts memory on this build.
 - `bun-pty`'s x64 prebuilds are embedded but never loaded; opencode uses
   `opencode-pty`.
+- OpenTUI is built with `-Dvideo=false` (no FFmpeg): image decoding works,
+  video/audio terminal features do not.
+- Do not use `opencode upgrade`: the official updater has no loong64 artifact.
+  Install from the deb/tar.
 - Built with bun 1.4.0 for loong64. The 2.5.1 version check is relaxed with
   `OPENCODE_ALLOW_BUN_MISMATCH=1`.
 
