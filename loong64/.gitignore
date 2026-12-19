@@ -1,0 +1,4 @@
+artifacts/*.deb
+artifacts/*.tar.gz
+artifacts/*.tar.xz
+artifacts/*.part-*

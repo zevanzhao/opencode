@@ -1,0 +1,36 @@
+diff --git a/packages/native/build.zig b/packages/native/build.zig
+index 46632f5..1b6b67a 100644
+--- a/packages/native/build.zig
++++ b/packages/native/build.zig
+@@ -14,6 +14,7 @@ const SupportedTarget = struct {
+ const SUPPORTED_TARGETS = [_]SupportedTarget{
+     .{ .zig_target = "x86_64-linux-gnu.2.17", .output_name = "x86_64-linux", .description = "Linux x86_64" },
+     .{ .zig_target = "aarch64-linux-gnu.2.17", .output_name = "aarch64-linux", .description = "Linux aarch64" },
++    .{ .zig_target = "loongarch64-linux-gnu.2.36", .output_name = "loongarch64-linux", .description = "Linux LoongArch64" },
+     .{ .zig_target = "x86_64-linux-musl", .output_name = "x86_64-linux-musl", .description = "Linux x86_64 (musl)" },
+     .{ .zig_target = "aarch64-linux-musl", .output_name = "aarch64-linux-musl", .description = "Linux aarch64 (musl)" },
+     .{ .zig_target = "x86_64-macos.13.0", .output_name = "x86_64-macos", .description = "macOS x86_64 (Intel)" },
+@@ -501,6 +502,7 @@ fn addTranslatedCImports(
+         .optimize = optimize,
+     });
+     miniaudio_translate.addIncludePath(b.path("src"));
++    if (target.result.cpu.arch == .loongarch64) miniaudio_translate.defineCMacro("__loongarch_grlen", "64");
+     module.addImport("miniaudio", miniaudio_translate.createModule());
+ 
+     const yoga_dep = b.dependency("yoga", .{});
+@@ -510,6 +512,7 @@ fn addTranslatedCImports(
+         .optimize = optimize,
+     });
+     yoga_translate.addIncludePath(yoga_dep.path(""));
++    if (target.result.cpu.arch == .loongarch64) yoga_translate.defineCMacro("__loongarch_grlen", "64");
+     module.addImport("yoga", yoga_translate.createModule());
+     addContextABIHeader(b, module, optimize, target);
+ }
+@@ -525,6 +528,7 @@ fn addContextABIHeader(
+         .target = target,
+         .optimize = optimize,
+     });
++    if (target.result.cpu.arch == .loongarch64) header.defineCMacro("__loongarch_grlen", "64");
+     module.addImport("context_abi_c", header.createModule());
+ }
+ 
