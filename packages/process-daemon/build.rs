@@ -4,6 +4,7 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/ghostty/shim.c");
     println!("cargo:rerun-if-changed=ghostty-revision");
     println!("cargo:rerun-if-changed=src/ghostty/ffi.rs");
     println!("cargo:rerun-if-env-changed=GHOSTTY_SOURCE_DIR");
@@ -141,6 +142,23 @@ fn main() {
             "static=ghostty-vt"
         }
     );
+
+    // Rust and Zig disagree on the loong64 C ABI for the large formatter options
+    // struct. Compile a pointer-based shim with the same Zig as libghostty-vt.
+    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
+    let shim_src = manifest.join("src/ghostty/shim.c");
+    let shim_obj = out.join("opencode-ghostty-shim.o");
+    let shim_lib = out.join("libopencode-ghostty-shim.a");
+    run(Command::new("zig")
+        .args(["cc", "-O2", "-I"])
+        .arg(install.join("include"))
+        .arg("-c")
+        .arg(&shim_src)
+        .arg("-o")
+        .arg(&shim_obj));
+    run(Command::new("zig").args(["ar", "rcs"]).arg(&shim_lib).arg(&shim_obj));
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=opencode-ghostty-shim");
 }
 
 fn run(command: &mut Command) {

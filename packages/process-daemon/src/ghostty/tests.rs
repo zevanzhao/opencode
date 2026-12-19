@@ -96,3 +96,4 @@ fn callback_panics_are_resumed_outside_the_c_boundary() {
         VecDeque::from([b"\x1b[0n".to_vec()])
     );
 }
+
