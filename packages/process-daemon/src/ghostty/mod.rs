@@ -194,8 +194,16 @@ impl Terminal {
     }
 
     pub fn format_row(&self, y: u32, buffer: &mut [u8]) -> Result<usize> {
-        let selection = self.selection((0, y), (self.cols()? - 1, y))?;
-        let formatter = Formatter::new(self, Format::Plain, Some(&selection))?;
+        // Ghostty 0.1.0 on loong64 reports GHOSTTY_INVALID_VALUE for a zero-length
+        // output buffer instead of returning zero. A zero-length buffer cannot
+        // receive bytes, so answer directly.
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        let selection = self
+            .selection((0, y), (self.cols()? - 1, y))
+            .context("format_row selection")?;
+        let formatter = Formatter::new(self, Format::Plain, Some(&selection)).context("format_row formatter")?;
         let mut written = 0;
         // SAFETY: terminal and selection outlive formatter; the buffer is valid for its length.
         check(unsafe {
@@ -205,7 +213,8 @@ impl Terminal {
                 buffer.len(),
                 &mut written,
             )
-        })?;
+        })
+        .context("format_row format_buf")?;
         ensure!(
             written <= buffer.len(),
             "Ghostty wrote beyond the row buffer"
@@ -231,7 +240,8 @@ impl Terminal {
                 },
                 &mut value,
             )
-        })?;
+        })
+        .context("ghostty_terminal_grid_ref")?;
         Ok(value)
     }
 
@@ -289,6 +299,10 @@ impl Terminal {
 
     #[cfg(test)]
     pub fn selection_text(&self, buffer: &mut [u8]) -> Result<Option<usize>> {
+        // See format_row: zero-length buffers are rejected by this Ghostty build.
+        if buffer.is_empty() {
+            return Ok(None);
+        }
         let mut written = 0;
         // SAFETY: NULL selection reads the terminal-owned selection; out buffer is valid.
         let result = unsafe {
@@ -368,13 +382,14 @@ impl<'a> Formatter<'a> {
         let mut raw = ptr::null_mut();
         // SAFETY: sized fields are initialized, and both borrowed values outlive the formatter.
         check(unsafe {
-            ffi::ghostty_formatter_terminal_new(
+            ffi::opencode_ghostty_formatter_terminal_new(
                 ptr::null(),
                 &mut raw,
                 terminal.raw.as_ptr(),
-                options,
+                &options,
             )
-        })?;
+        })
+        .context("ghostty_formatter_terminal_new")?;
         Ok(Self {
             raw: NonNull::new(raw).context("Ghostty returned a null formatter")?,
             _borrow: PhantomData,
